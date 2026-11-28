@@ -1,0 +1,14 @@
+* { font-family: "Noto Sans CJK SC", sans-serif; font-size: 15px; }
+window#waybar { background: transparent; color: #f1f7fc; }
+window#waybar.status { background: rgba(17, 30, 47, 0.95); }
+window#waybar.dock { background: rgba(20, 37, 54, 0.96); border: 1px solid #526c81; border-radius: 20px; }
+#workspaces button { color: #bbcbd8; padding: 0 12px; border: none; border-radius: 12px; }
+#workspaces button.active { background: #354e63; color: white; }
+#clock { font-weight: bold; letter-spacing: 1px; }
+#network, #wireplumber, #battery, #custom-key, #custom-overview { padding: 0 12px; }
+#battery { color: #a8e0cc; margin-right: 8px; }
+#custom-key { color: #a2dfdc; }
+#custom-overview { color: #c5e9ed; font-weight: bold; }
+#custom-apps, #custom-web, #custom-term, #custom-ime, #custom-keyboard { margin: 5px 0; padding: 0 15px; border-radius: 14px; }
+#custom-apps { background: #35586a; color: white; }
+#custom-keyboard { background: #295559; color: #d6fffa; }

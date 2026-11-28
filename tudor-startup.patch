@@ -1,0 +1,63 @@
+diff -ruN a/libtudor/inc/tudor/tudor.h b/libtudor/inc/tudor/tudor.h
+--- a/libtudor/inc/tudor/tudor.h	2026-11-27 21:33:13.832452276 +0800
++++ b/libtudor/inc/tudor/tudor.h	2026-11-27 21:33:14.179434351 +0800
+@@ -71,6 +71,9 @@
+ struct tudor_device {
+     struct tudor_device_state state;
+ 
++    bool init_attempt_seen;
++    bool init_attempt_completed;
++
+     //Driver data
+     HANDLE reg_key;
+     struct winwdf_device *wdf_device;
+diff -ruN a/libtudor/src/tudor/device.c b/libtudor/src/tudor/device.c
+--- a/libtudor/src/tudor/device.c	2026-11-27 21:33:13.851275684 +0800
++++ b/libtudor/src/tudor/device.c	2026-11-27 21:33:14.180787710 +0800
+@@ -61,6 +61,8 @@
+ 
+     device->state = state ? *state : (struct tudor_device_state) {0};
+     device->enrolling = false;
++    device->init_attempt_seen = false;
++    device->init_attempt_completed = false;
+     cant_fail_ret(pthread_mutex_init(&device->records_lock, NULL));
+     device->records_head = NULL;
+     device->result_records_head = device->result_records_cursor = NULL;
+@@ -89,8 +91,16 @@
+         return false;
+     }
+ 
+-    //This is dumb, but otherwise we run into race conditions
+-    cant_fail(usleep(3000000));
++    // The 104 driver clears its initialization failure counter after device setup.
++    // Keep the upstream delay on paths that never report that transition.
++    for (unsigned elapsed_ms = 0; elapsed_ms < 3000; elapsed_ms += 25) {
++        if (elapsed_ms <= 2950 &&
++            __atomic_load_n(&device->init_attempt_completed, __ATOMIC_ACQUIRE)) {
++            cant_fail(usleep(50000));
++            break;
++        }
++        cant_fail(usleep(25000));
++    }
+ 
+     //Initialize the pipeline
+     winmodule_set_cur(&tudor_adapter_dll->module);
+diff -ruN a/libtudor/src/tudor/reg.c b/libtudor/src/tudor/reg.c
+--- a/libtudor/src/tudor/reg.c	2026-11-27 21:33:13.869994625 +0800
++++ b/libtudor/src/tudor/reg.c	2026-11-27 21:33:14.180276834 +0800
+@@ -58,7 +58,14 @@
+         } else if(strcmp(val_name, "deviceInitializeFailures") == 0) {
+             if(buf && *buf_size >= 4) {
+                 if(!is_write) *((int*) buf) = dev->state.init_fails;
+-                else dev->state.init_fails = *((int*) buf);
++                else {
++                    dev->state.init_fails = *((int*) buf);
++                    if (dev->state.init_fails > 0)
++                        dev->init_attempt_seen = true;
++                    __atomic_store_n(&dev->init_attempt_completed,
++                                     dev->init_attempt_seen && dev->state.init_fails == 0,
++                                     __ATOMIC_RELEASE);
++                }
+             } else if(is_write || buf) return false;
+             *buf_size = 4;
+             if(!is_write) *val_type = WINREG_DWORD;

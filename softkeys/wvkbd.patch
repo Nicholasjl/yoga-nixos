@@ -1,0 +1,146 @@
+--- a/Makefile
++++ b/Makefile
+@@ -7,7 +7,7 @@
+ SRC=.
+ MAN1 = ${NAME}.1
+ 
+-PKGS = wayland-client xkbcommon pangocairo
++PKGS = gio-2.0 wayland-client xkbcommon pangocairo
+ 
+ WVKBD_SOURCES += $(wildcard $(SRC)/*.c)
+ WVKBD_HEADERS += $(wildcard $(SRC)/*.h)
+--- a/keyboard.c
++++ b/keyboard.c
+@@ -7,6 +7,7 @@
+ #include "keyboard.h"
+ #include "drw.h"
+ #include "os-compatibility.h"
++#include "yoga-bridge.h"
+ 
+ #define MAX_LAYERS 25
+ 
+@@ -317,9 +318,12 @@
+                 zwp_virtual_keyboard_v1_key(kb->vkbd, time, KEY_TAB,
+                                             WL_KEYBOARD_KEY_STATE_RELEASED);
+             } else {
+-                zwp_virtual_keyboard_v1_key(kb->vkbd, time,
+-                                            kb->last_press->code,
+-                                            WL_KEYBOARD_KEY_STATE_RELEASED);
++                if (ime_press == kb->last_press) {
++                    ime_press = NULL;
++                } else {
++                    zwp_virtual_keyboard_v1_key(kb->vkbd, time, kb->last_press->code,
++                                                WL_KEYBOARD_KEY_STATE_RELEASED);
++                }
+             }
+         }
+ 
+@@ -406,6 +410,10 @@
+ void
+ kbd_press_key(struct kbd *kb, struct key *k, uint32_t time)
+ {
++    if (k->type == Code && k->code == KEY_LANGUAGE) {
++        g_spawn_command_line_async("yoga-toggle-ime", NULL);
++        return;
++    }
+     if ((kb->compose == 1) && (k->type != Compose) && (k->type != Mod)) {
+         if ((k->type == NextLayer) || (k->type == BackLayer) ||
+             ((k->type == Code) && (k->code == KEY_SPACE))) {
+@@ -449,8 +457,12 @@
+             zwp_virtual_keyboard_v1_key(kb->vkbd, time, KEY_TAB,
+                                         WL_KEYBOARD_KEY_STATE_PRESSED);
+         } else {
+-            zwp_virtual_keyboard_v1_key(kb->vkbd, time, kb->last_press->code,
+-                                        WL_KEYBOARD_KEY_STATE_PRESSED);
++            if (send_to_rime(kb, k, time)) {
++                ime_press = k;
++            } else {
++                zwp_virtual_keyboard_v1_key(kb->vkbd, time, k->code,
++                                            WL_KEYBOARD_KEY_STATE_PRESSED);
++            }
+         }
+         if (kb->print || kb->print_intersect)
+             kbd_print_key_stdout(kb, k);
+--- a/layout.mobintl.h
++++ b/layout.mobintl.h
+@@ -234,7 +234,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.5, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+@@ -308,7 +308,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.5, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+@@ -467,7 +467,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {"Ctr", "Ctr", 1.0, Mod, Ctrl, .scheme = 1},
+   {"-", "_", 0.75, Code, KEY_MINUS, &layouts[ComposeMath]},
+   {",", "'", 0.75, Code, KEY_COMMA, &layouts[ComposeBracket]},
+@@ -563,7 +563,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {",", "'", 1.0, Code, KEY_EQUAL, &layouts[ComposeMath]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation]},
+@@ -628,7 +628,7 @@
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+   {"⇧", "⇫", 1.0, Mod, Shift, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+   {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
+ 
+@@ -688,7 +688,7 @@
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+   {"⇧", "⇫", 1.0, Mod, Shift, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {"", "Tab", 5.0, Code, KEY_SPACE},
+   {"Enter", "Enter", 2.0, Code, KEY_ENTER, .scheme = 1},
+ 
+@@ -752,7 +752,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {".", "،", 1.0, Code, KEY_DOT, &layouts[ComposePunctuation]},
+   {"", "Tab", 4.0, Code, KEY_SPACE},
+   {"⥣", "↥", 1.0, Code, KEY_GRAVE},
+@@ -863,7 +863,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {",", "\"", 1.0, Code, KEY_APOSTROPHE, &layouts[ComposeMath]},
+   {"", "Tab", 3.5, Code, KEY_SPACE},
+   {".", "?", 1.0, Code, KEY_SLASH, &layouts[ComposePunctuation]},
+@@ -1150,7 +1150,7 @@
+   {"", "", 0.0, EndRow},
+ 
+   {"⌨͕", "⌨͔", 1.0, NextLayer, .scheme = 1},
+-  {"Cmp", "Cmp", 1.0, Compose, .scheme = 1},
++  {"中/英", "中/英", 1.0, Code, KEY_LANGUAGE, .scheme = 1},
+   {"Ctr", "Ctr", 1.0, Mod, Ctrl, .scheme = 1},
+   {",", "'", 1.0, Code, KEY_COMMA, &layouts[ComposeMath]},
+   {"", "Tab", 5.0, Code, KEY_SPACE},

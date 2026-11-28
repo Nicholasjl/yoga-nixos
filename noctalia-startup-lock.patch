@@ -1,0 +1,153 @@
+--- a/shell.qml
++++ b/shell.qml
+@@ -45,6 +45,8 @@
+   property bool i18nLoaded: false
+   property bool settingsLoaded: false
+   property bool shellStateLoaded: false
++  readonly property bool startupLockRequested: Quickshell.env("NOCTALIA_STARTUP_LOCK") === "1"
++  property bool startupLockPending: startupLockRequested
+ 
+   Component.onCompleted: {
+     Logger.i("Shell", "---------------------------");
+@@ -103,70 +105,89 @@
+         ColorSchemeService.init();
+         DarkModeService.init();
+ 
+-        // Defer non-critical services to unblock first frame
+-        Qt.callLater(function () {
+-          LocationService.init();
+-          NightLightService.apply();
+-          IdleInhibitorService.init();
+-          IdleService.init();
+-          PowerProfileService.init();
+-          HostService.init();
+-          NotificationRulesService.init();
+-          GitHubService.init();
+-          SupporterService.init();
+-          CustomButtonIPCService.init();
+-          IPCService.init(screenDetector);
+-
+-          // Force ClipboardService initialization so clipboard watchers
+-          // start immediately instead of waiting for first launcher open
+-          if (Settings.data.appLauncher.enableClipboardHistory) {
+-            ClipboardService.checkCliphistAvailability();
+-          }
+-        });
+-
+-        delayedInitTimer.running = true;
++        IPCService.init(screenDetector);
++        if (shellRoot.startupLockPending) {
++          startupLock.preparingSleep = true;
++          startupLock.active = true;
++        }
+       }
+ 
+-      Overview {}
+-      Background {}
+-      DesktopWidgets {}
+-      AllScreens {}
+-      Dock {}
+-      Notification {}
+-      ToastOverlay {}
+-      OSD {}
+-
+-      // Launcher overlay window (for overlay layer mode)
+-      Loader {
+-        active: Settings.data.appLauncher.overviewLayer
+-        sourceComponent: Component {
+-          LauncherOverlayWindow {}
++      LockScreen {
++        id: startupLock
++        onPreparingSleepChanged: {
++          if (active && !preparingSleep && shellRoot.startupLockPending)
++            Qt.callLater(() => shellRoot.startupLockPending = false);
+         }
+       }
+ 
+-      LockScreen {}
+-      FadeOverlay {}
++      Loader {
++        active: !shellRoot.startupLockPending
++        asynchronous: shellRoot.startupLockRequested
++        sourceComponent: Item {
++          Component.onCompleted: {
++            // Defer non-critical services to unblock first frame
++            Qt.callLater(function () {
++              LocationService.init();
++              NightLightService.apply();
++              IdleInhibitorService.init();
++              IdleService.init();
++              PowerProfileService.init();
++              HostService.init();
++              NotificationRulesService.init();
++              GitHubService.init();
++              SupporterService.init();
++              CustomButtonIPCService.init();
++
++              // Force ClipboardService initialization so clipboard watchers
++              // start immediately instead of waiting for first launcher open
++              if (Settings.data.appLauncher.enableClipboardHistory) {
++                ClipboardService.checkCliphistAvailability();
++              }
++            });
++
++            delayedInitTimer.running = true;
++          }
++
++          Overview {}
++          Background {}
++          DesktopWidgets {}
++          AllScreens {}
++          Dock {}
++          Notification {}
++          ToastOverlay {}
++          OSD {}
++
++          // Launcher overlay window (for overlay layer mode)
++          Loader {
++            active: Settings.data.appLauncher.overviewLayer
++            sourceComponent: Component {
++              LauncherOverlayWindow {}
++            }
++          }
++
++          FadeOverlay {}
+ 
+-      // Settings window mode (single window across all monitors)
+-      SettingsPanelWindow {}
++          // Settings window mode (single window across all monitors)
++          SettingsPanelWindow {}
++
++          // Container for plugins Main.qml instances (must be in graphics scene)
++          Item {
++            id: pluginContainer
++            visible: false
++
++            Component.onCompleted: {
++              PluginService.pluginContainer = pluginContainer;
++              PluginService.screenDetector = screenDetector;
++            }
++          }
++        }
++      }
+ 
+       // Shared screen detector for IPC and plugins
+       CurrentScreenDetector {
+         id: screenDetector
+       }
+ 
+-      // IPCService is a singleton, initialized via init() in deferred services block
+-
+-      // Container for plugins Main.qml instances (must be in graphics scene)
+-      Item {
+-        id: pluginContainer
+-        visible: false
+-
+-        Component.onCompleted: {
+-          PluginService.pluginContainer = pluginContainer;
+-          PluginService.screenDetector = screenDetector;
+-        }
+-      }
+     }
+   }
+ 

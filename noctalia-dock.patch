@@ -1,0 +1,128 @@
+diff --git a/Modules/Dock/Dock.qml b/Modules/Dock/Dock.qml
+index 73dec8d..be5d254 100644
+--- a/Modules/Dock/Dock.qml
++++ b/Modules/Dock/Dock.qml
+@@ -3,6 +3,7 @@ import QtQuick.Controls
+ import QtQuick.Effects
+ import QtQuick.Layouts
+ import Quickshell
++import Quickshell.Io
+ import Quickshell.Wayland
+ import Quickshell.Widgets
+ import qs.Commons
+@@ -81,7 +82,23 @@ Loader {
+       }
+ 
+       // Shared properties between peek and dock windows
+-      readonly property string displayMode: Settings.data.dock.displayMode
++      FileView {
++        id: posture
++        path: Quickshell.env("XDG_RUNTIME_DIR") + "/yoga-dock-mode"
++        watchChanges: true
++        printErrors: false
++        onFileChanged: reload()
++      }
++      readonly property string displayMode: posture.text().trim() === "tablet" ? "exclusive" : "auto_hide"
++      property var popupWindow: PanelService.getPopupMenuWindow(modelData)
++      Connections {
++        target: PanelService
++        function onPopupMenuWindowRegistered(screen) {
++          if (screen === root.modelData)
++            root.popupWindow = PanelService.getPopupMenuWindow(screen)
++        }
++      }
++      readonly property bool shellMenuOpen: !!PanelService.openedPanel || PanelService.overlayLauncherOpen || !!popupWindow?.visible
+       readonly property bool autoHide: displayMode === "auto_hide"
+       readonly property bool exclusive: displayMode === "exclusive"
+       readonly property bool isAttachedMode: Settings.data.dock.dockType === "attached"
+@@ -703,7 +720,7 @@ Loader {
+ 
+       // PEEK WINDOW — only needed when dock can auto-hide or is in attached mode
+       Loader {
+-        active: (autoHide || isAttachedMode) && (barIsReady || !hasBar) && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name))
++        active: !root.shellMenuOpen && (autoHide || isAttachedMode) && (barIsReady || !hasBar) && modelData && (Settings.data.dock.monitors.length === 0 || Settings.data.dock.monitors.includes(modelData.name))
+ 
+         sourceComponent: PanelWindow {
+           id: peekWindow
+@@ -842,6 +859,16 @@ Loader {
+           focusable: false
+           color: "transparent"
+ 
++          // Keep shell menus above the dock, including when it is pinned over a fullscreen app.
++          WlrLayershell.layer: root.shellMenuOpen ? WlrLayer.Bottom : (exclusive ? WlrLayer.Overlay : WlrLayer.Top)
++          mask: Region {
++            x: Math.round(dockContainerWrapper.x + dockContent.dockContainer.x + dockWindow.slideX)
++            y: Math.round(dockContainerWrapper.y + dockContent.dockContainer.y + dockWindow.slideY)
++            width: Math.round(dockContent.dockContainer.width)
++            height: Math.round(dockContent.dockContainer.height)
++            radius: dockContent.dockContainer.radius
++          }
++
+           WlrLayershell.namespace: "noctalia-dock-" + (screen?.name || "unknown")
+           WlrLayershell.exclusionMode: exclusive ? ExclusionMode.Auto : ExclusionMode.Ignore
+ 
+@@ -862,7 +889,7 @@ Loader {
+           readonly property real slideY: dockPosition === "top" ? -slideOffset : dockPosition === "bottom" ? slideOffset : 0
+ 
+           // Blur behind dock — offset by slide so it follows the content
+-          BackgroundEffect.blurRegion: Settings.data.general.enableBlurBehind ? dockBlurRegion : null
++          BackgroundEffect.blurRegion: Settings.data.general.enableBlurBehind && dockContent.dockContainer.fillColor.a < 0.99 ? dockBlurRegion : null
+           Region {
+             id: dockBlurRegion
+             Region {
+@@ -870,7 +897,7 @@ Loader {
+               y: Math.round(dockContainerWrapper.y + dockContent.dockContainer.y + dockWindow.slideY)
+               width: Math.round(dockContent.dockContainer.width)
+               height: Math.round(dockContent.dockContainer.height)
+-              radius: Style.radiusL
++              radius: dockContent.dockContainer.radius
+             }
+           }
+ 
+@@ -931,8 +958,6 @@ Loader {
+               y: dockWindow.slideY
+             }
+ 
+-            // Enable layer caching to reduce GPU usage from continuous animations
+-            layer.enabled: true
+ 
+             DockContent {
+               id: dockContent
+diff --git a/Modules/Dock/DockContent.qml b/Modules/Dock/DockContent.qml
+index 09b4953..f489308 100644
+--- a/Modules/Dock/DockContent.qml
++++ b/Modules/Dock/DockContent.qml
+@@ -21,12 +21,12 @@ Item {
+   readonly property bool isAttachedMode: Settings.data.dock.dockType === "attached"
+   readonly property string tooltipDirection: dockRoot.dockPosition === "left" ? "right" : (dockRoot.dockPosition === "right" ? "left" : (dockRoot.dockPosition === "top" ? "bottom" : "top"))
+ 
+-  Rectangle {
++  Item {
+     id: dockContainer
+     // For vertical dock, swap width and height logic
+     width: dockRoot.isVertical ? Math.round(dockRoot.iconSize * 1.5) : Math.min(dockLayout.implicitWidth + Style.marginXL, dockRoot.maxWidth)
+     height: dockRoot.isVertical ? Math.min(dockLayout.implicitHeight + Style.marginXL, dockRoot.maxHeight) : Math.round(dockRoot.iconSize * 1.5)
+-    color: Qt.alpha(Color.mSurface, (isAttachedMode ? 0 : Color.adaptiveOpacity(Settings.data.dock.backgroundOpacity)))
++    readonly property color fillColor: Qt.alpha(Color.mSurface, (isAttachedMode ? 0 : Color.adaptiveOpacity(Settings.data.dock.backgroundOpacity)))
+ 
+     // Anchor based on padding to achieve centering shift
+     anchors.horizontalCenter: extraLeft > 0 || extraRight > 0 ? undefined : parent.horizontalCenter
+@@ -37,9 +37,15 @@ Item {
+     anchors.bottom: extraTop > 0 ? parent.bottom : undefined
+     anchors.top: extraBottom > 0 ? parent.top : undefined
+ 
+-    radius: Style.radiusL
+-    border.width: Style.borderS
+-    border.color: Qt.alpha(Color.mOutline, (isAttachedMode ? 0 : Color.adaptiveOpacity(Settings.data.dock.backgroundOpacity)))
++    readonly property real radius: Math.min(18 * Style.uiScaleRatio, width / 2, height / 2)
++    ShaderEffect {
++      anchors.fill: parent
++      property vector2d boxSize: Qt.vector2d(width, height)
++      property real cornerRadius: dockContainer.radius
++      property color surfaceColor: dockContainer.fillColor
++      property color edgeColor: Qt.rgba(0.82 * Color.mSurface.r + 0.18 * Color.mOutline.r, 0.82 * Color.mSurface.g + 0.18 * Color.mOutline.g, 0.82 * Color.mSurface.b + 0.18 * Color.mOutline.b, surfaceColor.a)
++      fragmentShader: Qt.resolvedUrl("dock-corner.frag.qsb")
++    }
+ 
+     MouseArea {
+       id: dockMouseArea

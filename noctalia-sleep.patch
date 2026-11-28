@@ -1,0 +1,203 @@
+--- a/Modules/LockScreen/LockScreen.qml
++++ b/Modules/LockScreen/LockScreen.qml
+@@ -15,6 +15,8 @@
+ Loader {
+   id: root
+   active: false
++  property bool preparingSleep: false
++  readonly property bool sleepReady: item?.sleepReady ?? false
+ 
+   // Track if the visualizer should be shown (lockscreen active + media playing + non-compact mode)
+   readonly property bool needsSpectrum: root.active && !Settings.data.general.compactLockScreen && Settings.data.audio.visualizerType !== "" && Settings.data.audio.visualizerType !== "none"
+@@ -65,9 +67,11 @@
+   sourceComponent: Component {
+     Item {
+       id: lockContainer
++      readonly property bool sleepReady: lockSession.secure && !lockContext.authActive
+ 
+       LockContext {
+         id: lockContext
++        preparingSleep: root.preparingSleep
+         onUnlocked: {
+           lockSession.locked = false;
+           root.scheduleUnloadAfterUnlock();
+--- a/Modules/LockScreen/LockContext.qml
++++ b/Modules/LockScreen/LockContext.qml
+@@ -9,6 +9,23 @@
+   id: root
+   signal unlocked
+   signal failed
++
++  required property bool preparingSleep
++  readonly property bool authActive: pam.active || occupyFingerprintSensorProc.running
++  onPreparingSleepChanged: {
++    if (!pamReady) return;
++    if (preparingSleep) {
++      pam.abort();
++      occupyFingerprintSensorProc.running = false;
++      currentText = "";
++      waitingForPassword = false;
++      unlockInProgress = false;
++    } else if (Settings.data.general.autoStartAuth) {
++      infoMessage = "正在准备指纹读取器…";
++      showInfo = true;
++      pam.start();
++    }
++  }
+ 
+   property string currentText: ""
+   property bool waitingForPassword: false
+@@ -56,7 +71,7 @@
+   }
+ 
+   onPamReadyChanged: {
+-    if (pamReady) {
++    if (pamReady && !preparingSleep) {
+       if (Settings.data.general.autoStartAuth && currentText === "") {
+         pam.start();
+       }
+@@ -76,6 +91,7 @@
+   }
+ 
+   onCurrentTextChanged: {
++    if (root.preparingSleep) return;
+     if (currentText !== "") {
+       showInfo = false;
+       showFailure = false;
+@@ -94,6 +110,7 @@
+   }
+ 
+   function tryUnlock() {
++    if (root.preparingSleep) return;
+     if (!pamReady) {
+       Logger.w("LockContext", "PAM not ready yet, ignoring unlock attempt");
+       return;
+@@ -123,6 +140,7 @@
+     user: HostService.username
+ 
+     onPamMessage: {
++    if (root.preparingSleep) return;
+       Logger.i("LockContext", "PAM message:", message, "isError:", messageIsError, "responseRequired:", responseRequired);
+ 
+       if (this.responseRequired) {
+@@ -145,6 +163,7 @@
+     }
+ 
+     onCompleted: result => {
++    if (root.preparingSleep) return;
+                    Logger.i("LockContext", "PAM completed with result:", result);
+                    if (result === PamResult.Success) {
+                      Logger.i("LockContext", "Authentication successful");
+@@ -160,6 +179,7 @@
+                  }
+ 
+     onError: {
++    if (root.preparingSleep) return;
+       Logger.i("LockContext", "PAM error:", error, "message:", message);
+       errorMessage = message || "Authentication error";
+       showFailure = true;
+--- a/Services/Control/IPCService.qml
++++ b/Services/Control/IPCService.qml
+@@ -407,6 +407,18 @@
+   IpcHandler {
+     target: "lockScreen"
+ 
++    function prepareSleep() {
++      const screen = PanelService.lockScreen;
++      screen.preparingSleep = true;
++      screen.active = true;
++    }
++    function sleepReady(): bool {
++      return PanelService.lockScreen?.sleepReady ?? false;
++    }
++    function finishSleep() {
++      PanelService.lockScreen.preparingSleep = false;
++    }
++
+     // New preferred method - lock the screen
+     function lock() {
+       // Only lock if not already locked (prevents the red screen issue)
+--- a/Services/Compositor/CompositorService.qml
++++ b/Services/Compositor/CompositorService.qml
+@@ -587,79 +587,8 @@
+     }
+   }
+ 
+-  property int lockAndSuspendCheckCount: 0
+-
+   function lockAndSuspend() {
+-    Logger.i("Compositor", "Lock and suspend requested");
+-
+-    // if a custom lock command exists, execute it and suspend without wait
+-    if (executeSessionAction("lock")) {
+-      suspend();
+-      return;
+-    }
+-
+-    // If already locked, suspend immediately
+-    if (PanelService && PanelService.lockScreen && PanelService.lockScreen.active) {
+-      Logger.i("Compositor", "Screen already locked, suspending");
+-      suspend();
+-      return;
+-    }
+-
+-    // Lock the screen first
+-    try {
+-      if (PanelService && PanelService.lockScreen) {
+-        PanelService.lockScreen.active = true;
+-        lockAndSuspendCheckCount = 0;
+-
+-        // Wait for lock screen to be confirmed active before suspending
+-        lockAndSuspendTimer.start();
+-      } else {
+-        Logger.w("Compositor", "Lock screen not available, suspending without lock");
+-        suspend();
+-      }
+-    } catch (e) {
+-      Logger.w("Compositor", "Failed to activate lock screen before suspend: " + e);
+-      suspend();
+-    }
+-  }
+-
+-  Timer {
+-    id: lockAndSuspendTimer
+-    interval: 100
+-    repeat: true
+-    running: false
+-
+-    onTriggered: {
+-      lockAndSuspendCheckCount++;
+-
+-      // Check if lock screen is now active
+-      if (PanelService && PanelService.lockScreen && PanelService.lockScreen.active) {
+-        // Verify the lock screen component is loaded
+-        if (PanelService.lockScreen.item) {
+-          Logger.i("Compositor", "Lock screen confirmed active, suspending");
+-          stop();
+-          lockAndSuspendCheckCount = 0;
+-          suspend();
+-        } else {
+-          // Lock screen is active but component not loaded yet, wait a bit more
+-          if (lockAndSuspendCheckCount > 20) {
+-            // Max 2 seconds wait
+-            Logger.w("Compositor", "Lock screen active but component not loaded, suspending anyway");
+-            stop();
+-            lockAndSuspendCheckCount = 0;
+-            suspend();
+-          }
+-        }
+-      } else {
+-        // Lock screen not active yet, keep checking
+-        if (lockAndSuspendCheckCount > 30) {
+-          // Max 3 seconds wait
+-          Logger.w("Compositor", "Lock screen failed to activate, suspending anyway");
+-          stop();
+-          lockAndSuspendCheckCount = 0;
+-          suspend();
+-        }
+-      }
+-    }
++    // The system sleep unit confirms the Wayland lock for all suspend paths.
++    suspend();
+   }
+ }

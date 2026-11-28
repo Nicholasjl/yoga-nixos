@@ -1,0 +1,9 @@
+{
+  "name": "tablet", "position": "bottom", "height": 48, "output": "eDP-1",
+  "modules-center": ["custom/left", "custom/overview", "custom/terminal", "custom/browser", "custom/right"],
+  "custom/left": {"format": "   ←   ", "on-click": "niri msg action focus-column-left", "tooltip": false},
+  "custom/overview": {"format": "   总览   ", "on-click": "niri msg action toggle-overview", "tooltip": false},
+  "custom/terminal": {"format": "   终端   ", "on-click": "kitty", "tooltip": false},
+  "custom/browser": {"format": "   浏览器   ", "on-click": "brave", "tooltip": false},
+  "custom/right": {"format": "   →   ", "on-click": "niri msg action focus-column-right", "tooltip": false}
+}

@@ -1,0 +1,70 @@
+{
+  "nodes": {
+    "home-manager": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795325060,
+        "narHash": "sha256-XYoMPsqRFZ6jOaYI1KAAu8fzqif4tkCX8mhEKrViDXQ=",
+        "type": "tarball",
+        "url": "https://codeload.github.com/nix-community/home-manager/tar.gz/6480d7d8533b88c78cc6dcda395ab89cd546e450"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://codeload.github.com/nix-community/home-manager/tar.gz/6480d7d8533b88c78cc6dcda395ab89cd546e450"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 315532800,
+        "narHash": "sha256-RThZ6/XvhVczW74iClJaGo9+fXjvfm5mvvzTy6hrcYU=",
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/26.05/nixos-26.05.15079.0dc498bfe49b/nixexprs.tar.xz"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://releases.nixos.org/nixos/26.05/nixos-26.05.15079.0dc498bfe49b/nixexprs.tar.xz"
+      }
+    },
+    "root": {
+      "inputs": {
+        "home-manager": "home-manager",
+        "nixpkgs": "nixpkgs",
+        "tudor": "tudor"
+      }
+    },
+    "synatudor-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1750148713,
+        "narHash": "sha256-/Uh9O2NahVcFg+lk5DkodECOTIyZZwcPs7OKOepagoQ=",
+        "type": "tarball",
+        "url": "https://codeload.github.com/Popax21/synaTudor/tar.gz/31dfdb06107fd1c35c9f9ceae72617e98eccc43a"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://codeload.github.com/Popax21/synaTudor/tar.gz/31dfdb06107fd1c35c9f9ceae72617e98eccc43a"
+      }
+    },
+    "tudor": {
+      "inputs": {
+        "synatudor-src": "synatudor-src"
+      },
+      "locked": {
+        "lastModified": 1795258892,
+        "narHash": "sha256-wyAJKay9sPnjVZ5VAsYNq8/9ytR7Obyq1l58rgmj458=",
+        "type": "tarball",
+        "url": "https://codeload.github.com/lew/nixos-06cb-00be-fingerprint-sensor/tar.gz/2b071d77be32a5f0c9afef12b0b64b2b8e0781f5"
+      },
+      "original": {
+        "type": "tarball",
+        "url": "https://codeload.github.com/lew/nixos-06cb-00be-fingerprint-sensor/tar.gz/2b071d77be32a5f0c9afef12b0b64b2b8e0781f5"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

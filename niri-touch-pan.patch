@@ -1,0 +1,188 @@
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index f1ad493..08bf922 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -65,6 +65,7 @@ pub mod scroll_tracker;
+ pub mod spatial_movement_grab;
+ pub mod swipe_tracker;
+ pub mod touch_overview_grab;
++pub mod touch_pan;
+ pub mod touch_resize_grab;
+ 
+ use backend_ext::{NiriInputBackend as InputBackend, NiriInputDevice as _};
+@@ -4065,6 +4066,17 @@ impl State {
+         };
+         let slot = evt.slot();
+ 
++        let eligible = !self.niri.is_locked() && !self.niri.screenshot_ui.is_open()
++            && self.niri.window_mru_ui.output().is_none() && !self.niri.layout.is_overview_open();
++        self.niri.touch_pan.down(slot, pos, eligible);
++        if self.niri.touch_pan.claimed() {
++            if self.niri.touch_pan.finish() {
++                self.niri.layout.view_offset_gesture_end(Some(false));
++                self.niri.queue_redraw_all();
++            }
++            return;
++        }
++
+         let serial = SERIAL_COUNTER.next_serial();
+ 
+         let under = self.niri.contents_under(pos);
+@@ -4193,6 +4205,14 @@ impl State {
+         };
+         let slot = evt.slot();
+ 
++        let claimed = self.niri.touch_pan.claimed();
++        if self.niri.touch_pan.finish() {
++            self.niri.layout.view_offset_gesture_end(Some(false));
++            self.niri.queue_redraw_all();
++        }
++        self.niri.touch_pan.up(slot);
++        if claimed { return; }
++
+         if let Some(capture) = self.niri.screenshot_ui.pointer_up(Some(slot)) {
+             if capture {
+                 self.confirm_screenshot(true);
+@@ -4220,6 +4240,9 @@ impl State {
+         };
+         let slot = evt.slot();
+ 
++        self.niri.touch_pan.motion(slot, pos);
++        if self.niri.touch_pan.claimed() { return; }
++
+         if let Some(output) = self.niri.screenshot_ui.selection_output().cloned() {
+             let geom = self.niri.global_space.output_geometry(&output).unwrap();
+             let mut point = (pos - geom.loc.to_f64())
+@@ -4262,12 +4285,35 @@ impl State {
+         let Some(handle) = self.niri.seat.get_touch() else {
+             return;
+         };
+-        handle.frame(self);
++        if self.niri.is_locked() || self.niri.screenshot_ui.is_open() {
++            if self.niri.touch_pan.finish() {
++                self.niri.layout.view_offset_gesture_end(Some(false));
++                self.niri.queue_redraw_all();
++            }
++        } else if let Some((begin, dx, origin)) = self.niri.touch_pan.update() {
++            if begin {
++                if let Some((output, _)) = self.niri.output_under(origin) {
++                    let output = output.clone();
++                    handle.cancel(self);
++                    self.niri.layout.view_offset_gesture_begin(&output, None, false);
++                }
++            }
++            if dx != 0. {
++                self.niri.layout.view_offset_gesture_update(dx, get_monotonic_time(), false);
++                self.niri.queue_redraw_all();
++            }
++        }
++        if !self.niri.touch_pan.claimed() { handle.frame(self); }
+     }
+     fn on_touch_cancel<I: InputBackend>(&mut self, _evt: I::TouchCancelEvent) {
+         let Some(handle) = self.niri.seat.get_touch() else {
+             return;
+         };
++        if self.niri.touch_pan.finish() {
++            self.niri.layout.view_offset_gesture_end(Some(false));
++            self.niri.queue_redraw_all();
++        }
++        self.niri.touch_pan = Default::default();
+         handle.cancel(self);
+     }
+ 
+diff --git a/src/input/touch_pan.rs b/src/input/touch_pan.rs
+new file mode 100644
+index 0000000..b5c4591
+--- /dev/null
++++ b/src/input/touch_pan.rs
+@@ -0,0 +1,70 @@
++// Track the centroid in compositor logical coordinates, after output rotation and scale.
++use smithay::backend::input::TouchSlot;
++use smithay::utils::{Logical, Point};
++
++#[derive(Default)]
++pub struct TouchPan {
++    contacts: Vec<(TouchSlot, Point<f64, Logical>)>,
++    origin: Option<Point<f64, Logical>>,
++    last_x: Option<f64>,
++    claimed: bool,
++    blocked: bool,
++}
++
++impl TouchPan {
++    pub fn down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, eligible: bool) {
++        self.contacts.push((slot, pos));
++        self.blocked |= !eligible || self.contacts.len() > 3;
++        if self.contacts.len() == 3 && !self.blocked {
++            self.origin = Some(self.centroid());
++        }
++    }
++
++    fn centroid(&self) -> Point<f64, Logical> {
++        let (x, y) = self.contacts.iter().fold((0., 0.), |(x, y), (_, p)| (x + p.x, y + p.y));
++        (x / 3., y / 3.).into()
++    }
++
++    pub fn motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>) {
++        if let Some((_, point)) = self.contacts.iter_mut().find(|(id, _)| *id == slot) {
++            *point = pos;
++        }
++    }
++
++    pub fn update(&mut self) -> Option<(bool, f64, Point<f64, Logical>)> {
++        let origin = self.origin?;
++        if self.contacts.len() != 3 || self.blocked {
++            return None;
++        }
++        let pos = self.centroid();
++        if let Some(last) = self.last_x.replace(pos.x) {
++            return Some((false, last - pos.x, origin));
++        }
++        let delta = pos - origin;
++        if delta.x.abs().max(delta.y.abs()) < 10. {
++            self.last_x = None;
++            return None;
++        }
++        if delta.x.abs() <= 1.2 * delta.y.abs() {
++            self.blocked = true;
++            return None;
++        }
++        self.claimed = true;
++        Some((true, -delta.x, origin))
++    }
++
++    pub fn claimed(&self) -> bool { self.claimed }
++
++    pub fn finish(&mut self) -> bool {
++        self.blocked = true;
++        self.origin = None;
++        self.last_x.take().is_some() && self.claimed
++    }
++
++    pub fn up(&mut self, slot: TouchSlot) {
++        self.contacts.retain(|(id, _)| *id != slot);
++        if self.contacts.is_empty() {
++            *self = Self::default();
++        }
++    }
++}
+diff --git a/src/niri.rs b/src/niri.rs
+index ec40e01..6854c06 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -325,6 +325,7 @@ pub struct Niri {
+     /// Scancodes of the keys to suppress.
+     pub suppressed_keys: HashSet<Keycode>,
+     /// Button codes of the mouse buttons to suppress.
++    pub touch_pan: crate::input::touch_pan::TouchPan,
+     pub suppressed_buttons: HashSet<u32>,
+     pub bind_cooldown_timers: HashMap<Key, RegistrationToken>,
+     pub bind_repeat_timer: Option<RegistrationToken>,
+@@ -2551,6 +2552,7 @@ impl Niri {
+             popups: PopupManager::default(),
+             popup_grab: None,
+             suppressed_keys: HashSet::new(),
++            touch_pan: Default::default(),
+             suppressed_buttons: HashSet::new(),
+             bind_cooldown_timers: HashMap::new(),
+             bind_repeat_timer: Option::default(),
