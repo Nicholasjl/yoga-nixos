@@ -33,6 +33,9 @@ machine-specific hardware configuration, account credentials, or login state.
 
 ## Optional integrations
 
+- Enable the lid guard on a Yoga with a tablet-mode switch to suspend after the lid
+  stays closed for one second in laptop mode. Docked and tablet modes skip suspend.
+
 - Enable fingerprint support for a Synaptics Tudor `06cb:00be` reader and enroll
   using `fprintd-enroll`. Unlocking after waking from sleep and waking the system
   by touching the reader are separate behaviors.

@@ -1,6 +1,6 @@
 { config, lib, ... }:
 {
-  imports = [ ./hardware-configuration.nix ];
+  imports = [ ./hardware-configuration.nix ./lid-guard.nix ];
   boot.loader.systemd-boot.enable = true;
   boot.loader.timeout = 2;
   boot.loader.systemd-boot.configurationLimit = 10;
